@@ -1,0 +1,19 @@
+{
+  "name": "invoice-matcher-functions",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "sync-shared": "rm -rf shared && mkdir -p shared && cp ../shared/matcher.js ../shared/fx.js ../shared/notify.js ../shared/sampleData.js shared/",
+    "serve": "npm run sync-shared && firebase emulators:start --only functions,firestore,storage",
+    "deploy": "npm run sync-shared && firebase deploy --only functions"
+  },
+  "dependencies": {
+    "@google/genai": "^3.8.0",
+    "firebase-admin": "^14.6.0",
+    "firebase-functions": "^7.4.0"
+  }
+}

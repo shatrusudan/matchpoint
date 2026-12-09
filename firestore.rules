@@ -1,0 +1,11 @@
+rules_version = '2';
+// HACKATHON MODE: open read/write so the demo needs no login. Lock this down (Firebase Auth) before any real data.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    match /{coll}/{id} {
+      allow read: if coll in ['documents', 'transactions', 'overrides', 'matches', 'alerts', 'fxRates'];
+      allow write: if coll in ['documents', 'transactions', 'overrides', 'fxRates'];
+      // matches and alerts are written only by Cloud Functions (Admin SDK bypasses rules).
+    }
+  }
+}

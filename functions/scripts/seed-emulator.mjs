@@ -1,0 +1,27 @@
+import { initializeApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+const base = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const { SAMPLE_DOCUMENTS, SAMPLE_TRANSACTIONS } = await import(`${base}/shared/sampleData.js`);
+const { collectRatePairs } = await import(`${base}/shared/matcher.js`);
+const { fallbackRate } = await import(`${base}/shared/fx.js`);
+initializeApp({ projectId: 'demo-matchpoint' });
+const db = getFirestore();
+const b = db.batch();
+for (const p of collectRatePairs(SAMPLE_DOCUMENTS, SAMPLE_TRANSACTIONS)) b.set(db.collection('fxRates').doc(`${p.from}_${p.to}_${p.date}`), { rate: fallbackRate(p.from, p.to) });
+await b.commit();
+const b2 = db.batch();
+SAMPLE_DOCUMENTS.forEach((d) => b2.set(db.collection('documents').doc(d.id), d));
+SAMPLE_TRANSACTIONS.forEach((t) => b2.set(db.collection('transactions').doc(t.id), t));
+await b2.commit();
+await new Promise((r) => setTimeout(r, 15000));
+const m = await db.collection('matches').get();
+const rows = m.docs.map((d) => d.data()).sort((a, b) => b.score - a.score);
+rows.forEach((r) => console.log(r.status.padEnd(9), String(r.score).padStart(3), r.transactionId, r.documentId, r.flags.join(',')));
+const a = await db.collection('alerts').get();
+console.log('alerts:', a.size); a.docs.forEach((d) => console.log(' ', d.data().channel, '|', d.data().title));
+// override test
+await db.collection('overrides').doc('txn-03').set({ status: 'REJECTED' });
+await new Promise((r) => setTimeout(r, 6000));
+const f = (await db.collection('matches').get()).docs.map((d) => d.data()).find((r) => r.transactionId === 'txn-03');
+console.log('after override txn-03:', f.status, f.manual);
+process.exit(0);

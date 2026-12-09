@@ -1,0 +1,11 @@
+rules_version = '2';
+// HACKATHON MODE: anyone can upload invoices up to 10 MB into uploads/. Add Firebase Auth before real use.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /uploads/{file} {
+      allow read: if true;
+      allow write: if request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('application/pdf|image/.*');
+    }
+  }
+}
