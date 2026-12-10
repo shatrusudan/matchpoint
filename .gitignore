@@ -8,4 +8,5 @@ dist/
 functions/shared/
 *-debug.log
 .firebase/
-.DS_Store
+.env.bak-*
+**/.env.bak-*

@@ -4,6 +4,9 @@ import { GoogleGenAI } from '@google/genai';
 export const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash'; // current stable Flash (Dec 2026)
 // Used when the main model is overloaded (503) or rate-limited (429), so a live demo doesn't stall.
 export const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.6-flash';
+// Google's open Gemma model answers the vendor-name tie-break first; Gemini is the fallback.
+export const GEMMA_MODEL = process.env.GEMMA_MODEL || 'gemma-4-26b-a4b-it';
+const GEMMA_TIMEOUT_MS = 25000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const retryable = (e) => [429, 500, 503].includes(e?.status) || /UNAVAILABLE|RESOURCE_EXHAUSTED/.test(String(e?.message));
@@ -75,10 +78,38 @@ export async function extractFields(input) {
 
 // Batched merchant tie-break: [{ key, vendor, descriptor }] -> { [key]: 0..1 }.
 // Only called for pairs whose amount and date already line up (see ambiguousVendorPairs), so it stays cheap.
+// Gemma on this API has no JSON mode / schema / system instructions, so ask for plain "<index>: YES|NO" lines.
+async function sameMerchantGemma(pairs, list) {
+  const prompt = `For each numbered line, decide whether the card/bank statement descriptor is a charge from the same merchant as the invoice vendor.
+Consider parent companies, payment processors (PAYPAL *, SQ *, STRIPE), brand vs legal names and abbreviations.
+Reply with exactly one line per item in the form "<index>: YES" or "<index>: NO" and nothing else.
+${list}`;
+  const call = ai().models.generateContent({ model: GEMMA_MODEL, contents: [{ role: 'user', parts: [{ text: prompt }] }], config: { temperature: 0, thinkingConfig: { thinkingLevel: 'MINIMAL' } } });
+  let timer;
+  const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('Gemma timeout')), GEMMA_TIMEOUT_MS); });
+  const res = await Promise.race([call, timeout]).finally(() => clearTimeout(timer));
+  // Skip "thought" parts; only the final answer counts.
+  const text = (res.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought && p.text).map((p) => p.text).join('\n');
+  const out = {};
+  for (const m of text.matchAll(/^\s*(\d+)\s*[:.)-]\s*\**\s*(YES|NO)\b/gim)) {
+    const p = pairs[Number(m[1])];
+    if (p) out[p.key] = m[2].toUpperCase() === 'YES' ? 0.85 : 0;
+  }
+  if (Object.keys(out).length !== pairs.length) throw new Error(`Gemma answer unparseable: ${text.slice(0, 200)}`);
+  return out;
+}
+
 export async function sameMerchant(pairs) {
   if (!pairs.length) return {};
   const list = pairs.map((p, i) => `${i}. invoice vendor: "${p.vendor}" | bank descriptor: "${p.descriptor}"`).join('\n');
-  const { res } = await generate({
+  try {
+    const out = await sameMerchantGemma(pairs, list);
+    console.log(`sameMerchant answered by ${GEMMA_MODEL} (${pairs.length} pairs)`);
+    return out;
+  } catch (e) {
+    console.warn(`sameMerchant: ${GEMMA_MODEL} failed (${e?.message}); falling back to Gemini`);
+  }
+  const { res, model } = await generate({
     contents: [{ role: 'user', parts: [{ text:
       `For each line, decide whether the card/bank statement descriptor is a charge from the same merchant as the invoice vendor.
 Consider parent companies, payment processors (PAYPAL *, SQ *, STRIPE), brand vs legal names and abbreviations.
@@ -92,6 +123,7 @@ ${list}` }] }],
       },
     },
   });
+  console.log(`sameMerchant answered by ${model}`);
   const out = {};
   for (const r of JSON.parse(res.text)) {
     const p = pairs[r.index];

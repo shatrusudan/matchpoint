@@ -31,7 +31,7 @@ export default function App() {
     return s.results.map((r) => {
       const doc = r.documentId ? docById[r.documentId] : null;
       const txn = r.transactionId ? txnById[r.transactionId] : null;
-      return { ...r, doc, txn, date: txn?.date || doc?.date };
+      return { ...r, doc, txn, date: txn?.date || doc?.date, ref: r.transactionId || r.documentId };
     });
   }, [s.results, s.documents, s.transactions]);
 
@@ -57,7 +57,8 @@ export default function App() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_320px]">
         <ReconTable rows={rows} filter={filter} setFilter={setFilter} onSelect={open} selectedId={current?.id} />
-        <AlertFeed alerts={s.alerts} mode={s.mode} onOpen={open} />
+        <AlertFeed alerts={s.alerts} mode={s.mode} onOpen={open} view={rows} kpis={s.kpis}
+          onAction={(txnId, o) => s.actions.override(txnId, o)} />
       </div>
 
       {current && (

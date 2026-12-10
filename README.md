@@ -16,7 +16,7 @@ cd web && npm install && npm run dev      # http://localhost:5173
 ```
 Click **Load sample cross-border data**. Everything runs in the browser using pinned demo FX rates, and the alert panel shows simulated WhatsApp and email messages.
 
-Tests for the matching engine and CSV parser (13 tests): `cd shared && node --test`
+Tests for the matching engine, CSV parser and WhatsApp commands (17 tests): `cd shared && node --test`
 
 The **Export CSV** button downloads the reconciliation report (FX rate, expected amount, fee, flags) for the accountant.
 
@@ -52,6 +52,39 @@ Already wired to the dedicated project **gdg-hackathon-2f351**: `web/.env` holds
 
 The **implied FX fee** is settled ÷ (invoice × mid-market rate) − 1. It drives the "Hidden FX fees found" KPI.
 
+
+## 3b. Integrations
+
+### WhatsApp bot (Meta WhatsApp Cloud API)
+Alerts go out from your WhatsApp Business number, and the same number answers commands:
+
+| Send | Reply |
+|---|---|
+| `report` | KPIs in one line plus the dashboard link |
+| `missing` | charges with no invoice, invoices with no payment, and duplicates |
+| `review` | probable matches waiting for a decision |
+| `fees` | biggest FX markups |
+| `why txn-03` | score breakdown, FX rate and fee for that item |
+| `approve txn-03` / `reject txn-03` | records the decision, and the dashboard updates live |
+| a photo or PDF | Gemini reads it, it gets matched, and the bot replies with what it found |
+
+You can try the same commands offline in the dashboard's **WhatsApp bot** tab.
+
+Setup: set `META_WA_TOKEN` and `META_APP_SECRET` as secrets, and put `META_PHONE_NUMBER_ID`, `META_VERIFY_TOKEN` and `ALERT_WHATSAPP_TO` in `functions/.env`. Then, in the Meta app dashboard under WhatsApp, Configuration, Webhook, set the callback URL to `https://<region>-<project>.cloudfunctions.net/whatsappWebhook`, enter the same verify token, and subscribe to **messages**. Meta only allows free-text messages within 24 hours of the user's last message, so send the bot "hi" before a demo. For alerts outside that window, set `META_ALERT_TEMPLATE`. Twilio still works as a fallback when the Meta token isn't set.
+
+### MatchPoint as an MCP server
+`https://<region>-<project>.cloudfunctions.net/mcp` is a stateless Streamable HTTP MCP server. It authenticates with `Authorization: Bearer <MATCHPOINT_API_KEY>`, or with `?key=` for clients that only accept a URL.
+
+Tools: `get_summary`, `list_exceptions`, `explain_match`, `fx_fee_report`, `export_report`, `approve_match`, `reject_match` and `undo_decision`. Add the URL as a custom connector in Claude, or in Gemini CLI's `settings.json` (`"mcpServers": {"matchpoint": {"httpUrl": ".../mcp", "headers": {"Authorization": "Bearer ..."}}}`). Then ask, for example, "which vendors charged us the highest FX markup this month?"
+
+### Gmail, Drive and Sheets (Google Apps Script)
+`apps-script/Code.gs` runs in your own Google account, so there's no OAuth app to verify.
+- **Gmail:** every 5 minutes it pulls PDF and image attachments from emails that look like invoices or receipts, sends them to the `ingest` function, and labels the thread `matchpoint/processed`.
+- **Drive:** new files in your Invoices folder are ingested, then moved to `Invoices/Processed`.
+- **Sheets:** every hour it writes a Reconciliation tab (KPIs plus every row) and an FX fees tab.
+
+Setup: in script.google.com, create a new project and paste `Code.gs` and `appsscript.json`. Add the script properties `MATCHPOINT_URL` (`https://<region>-<project>.cloudfunctions.net`), `MATCHPOINT_KEY`, and optionally `DRIVE_FOLDER_ID` and `SHEET_ID`. Run `setup()` once. Ingest skips duplicates using a content hash, so the same PDF arriving by Gmail and Drive is stored only once.
+
 ## 4. Suggested 3-minute demo script
 
 1. Load the sample data. KPIs fill in, 7 of 12 charges auto-match, and about $38 of hidden FX fees show up.
@@ -60,6 +93,8 @@ The **implied FX fee** is settled ÷ (invoice × mid-market rate) − 1. It driv
 4. Point at the alert panel: missing Slack invoice and duplicate Linear charge on WhatsApp.
 5. **The wow moment:** on your phone, reply to the "missing invoice" WhatsApp with `samples/invoice-slack-sample.pdf`. Gemini reads it, the bot answers, and the Slack row on the projector flips to MATCHED live. If Wi-Fi is bad, drop the same PDF onto the dashboard instead.
 6. Drop `samples/bank-statement-hdfc-style.csv`. The Zoom invoice that had no payment gets matched.
+7. Text the bot `fees`, then `approve txn-12`, and watch the row change on the projector.
+8. In Claude or Gemini CLI with the MCP server connected, ask "explain why the Microsoft charge needs review".
 
 ## 5. Guesses to verify (marked `GUESS` in code)
 
